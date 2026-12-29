@@ -1,0 +1,11 @@
+{
+    "display_name": "Persona Weaver (User人设生成器)",
+    "name": "st-persona-weaver",
+    "version": "3.4.8",
+    "author": "Yellows & AI",
+    "description": "AI辅助生成与润色User/NPC设定",
+    "js": "index.js",
+    "css": "style.css",
+    "type": "extension",
+    "notes": "v3.4.8 活人感与自用兼容版：\n1. 默认禁用末尾 Prefill、移除 stream_options、合并 system 消息，彻底解决 Gemini 400 与路由降智\n2. 内置活人感人设 Prompt（去简历腔、具象行为细节、保留真实瑕疵与口语台词示例）\n3. 默认 User/NPC 模板精简升级为高信息量活人感字段\n4. 样式路径改用 import.meta.url 动态解析，兼容任意自定义仓库名或本地文件夹名"
+}
