@@ -12,7 +12,7 @@ const EXT_BASE_URL = (() => {
     }
 })();
 
-const UPDATE_CHECK_URL = "https://raw.githubusercontent.com/sssilvia27/st-persona-weaver/main/manifest.json";
+const UPDATE_CHECK_URL = "https://raw.githubusercontent.com/amon-b88/st-persona-weaver/main/manifest.json";
 
 // Storage Keys
 const STORAGE_KEY_HISTORY = 'pw_history_v29_new_template'; 
@@ -1414,7 +1414,7 @@ async function runGeneration(data, apiConfig, isTemplateMode = false) {
     if (match && match[1]) {
         responseContent = match[1].trim(); 
     } else {
-        if (prefillContent && !responseContent.startsWith(prefillContent) && !responseContent.startsWith("```yaml")) {
+        if (prefillContent && !disablePrefill && !responseContent.startsWith(prefillContent) && !responseContent.startsWith("```yaml")) {
             const trimRes = responseContent.trim();
             if (!trimRes.startsWith("```yaml") && (trimRes.startsWith("姓名") || trimRes.startsWith("  姓名") || trimRes.startsWith("基本信息"))) {
                  responseContent = prefillContent + responseContent;

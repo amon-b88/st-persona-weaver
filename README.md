@@ -20,7 +20,7 @@ SillyTavern 原生扩展插件。旨在利用 AI 智能生成、深度润色和�
 1.  **前置需求**：建议安装并启用 [TavernHelper (JS-Slash-Runner)](https://github.com/n0vi028/JS-Slash-Runner) 插件以获得最佳的世界书操作体验（非强制，但推荐）。
 2.  打开 SillyTavern 的 **Extensions (扩展)** 页面。
 3.  点击 **Install Extension**。
-4.  在 URL 栏输入本仓库地址：`[https://github.com/sisisisilviaxie-star/st-persona-weaver]`
+4.  在 URL 栏输入本仓库地址：`[https://github.com/amon-b88/st-persona-weaver]`
 5.  点击 **Save** 并刷新页面。
 
 ## 📖 使用简述
@@ -53,7 +53,7 @@ SillyTavern 原生扩展插件。旨在利用 AI 智能生成、深度润色和�
 1.  **Prerequisite**: [TavernHelper (JS-Slash-Runner)](https://github.com/n0vi028/JS-Slash-Runner) is recommended for full World Info features.
 2.  Open **Extensions** in SillyTavern.
 3.  Click **Install Extension**.
-4.  Paste the repo URL: `https://github.com/sisisisilviaxie-star/st-persona-weaver`
+4.  Paste the repo URL: `https://github.com/amon-b88/st-persona-weaver`
 5.  Click **Save** and reload.
 
 ## 📄 License
