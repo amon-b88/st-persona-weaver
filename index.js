@@ -3,7 +3,7 @@ import { extension_settings, getContext } from "../../../extensions.js";
 import { saveSettingsDebounced, callPopup, getRequestHeaders, saveChat, reloadCurrentChat, saveCharacterDebounced } from "../../../../script.js";
 
 const extensionName = "st-persona-weaver";
-const CURRENT_VERSION = "3.4.8"; // Live-human default prompts & templates + dynamic folder path support
+const CURRENT_VERSION = "3.5.0"; // Dynamic User Persona Evolution + ACU Summary Table + v3.4.6 Original Templates
 const EXT_BASE_URL = (() => {
     try {
         return new URL('./', import.meta.url).href.replace(/\/$/, '');
@@ -26,12 +26,13 @@ const STORAGE_KEY_DATA_USER = 'pw_data_user_v1';
 const STORAGE_KEY_DATA_NPC = 'pw_data_npc_v1';
 const STORAGE_KEY_PINNED_BOOKS = 'pw_pinned_books_v1';
 const STORAGE_KEY_AVATAR_IMAGES = 'pw_avatar_images_v1';
+const STORAGE_KEY_EVOLUTION = 'pw_evolution_v1';
 
 const BUTTON_ID = 'pw_persona_tool_btn';
 const HISTORY_PER_PAGE = 20;
 
-// 1. 默认 User 模版 (活人感精简版主模版)
-const LEGACY_USER_TEMPLATE_V347 =
+// 1. 默认 User 模版 (原版 v3.4.6 完整主模版)
+const defaultYamlTemplate =
 `基本信息: 
   姓名: {{user}}
   年龄: 
@@ -102,55 +103,8 @@ NSFW:
   性癖好:
   禁忌底线:`;
 
-const defaultYamlTemplate =
-`基本信息:
-  姓名: {{user}}
-  年龄: 
-  性别: 
-  身高: 
-  身份: 
-
-外貌与穿搭:
-  发型与五官: 
-  肤色与体型: 
-  日常穿搭与随身物: 
-
-性格与活人感:
-  外人眼中的印象: 
-  熟人眼中的反差: 
-  核心性格: 
-  恋爱特质: 
-  说话口吻与台词示例: 
-  日常小毛病与怪癖: 
-  底线与绝对不妥协的事: 
-
-背景与处境:
-  关键过往: 
-  当下处境: 
-  家庭与社会关系: 
-
-生活与能力:
-  生活习惯与作息: 
-  工作或行事风格: 
-  情绪反应方式: 
-  能力特长: 
-  个人目标: 
-
-喜好厌恶:
-  喜欢: 
-  讨厌: 
-
-NSFW:
-  性相关特征:
-    性经验: 
-    性取向: 
-    性角色: 
-    性习惯: 
-  性癖好: 
-  禁忌底线: `;
-
-// 1.1 NPC 模版 (活人感精简版)
-const LEGACY_NPC_TEMPLATE_V347 = 
+// 1.1 NPC 模版 (原版 v3.4.6 完整模版)
+const defaultNpcTemplate = 
 `基本信息:
   姓名: 
   年龄: 
@@ -188,43 +142,6 @@ const LEGACY_NPC_TEMPLATE_V347 =
 NSFW:
   性相关特征:
   性癖好:`;
-
-const defaultNpcTemplate = 
-`基本信息:
-  姓名: 
-  年龄: 
-  性别: 
-  身高: 
-  身份: 
-
-外貌与穿搭:
-  发型与五官: 
-  体型与气质: 
-  日常穿搭与随身物: 
-
-性格与活人感:
-  外人眼中的印象: 
-  熟人眼中的反差: 
-  核心性格: 
-  说话口吻与台词示例: 
-  日常小毛病与怪癖: 
-  底线与核心执念: 
-
-背景与处境:
-  关键过往: 
-  当下处境与目标: 
-
-人际关系:
-  与主角关系: 
-  与其他角色关系: 
-
-喜好厌恶:
-  喜欢: 
-  讨厌: 
-
-NSFW:
-  性相关特征: 
-  性癖好: `;
 
 // 2. User 模版生成专用 Prompt
 const defaultTemplateGenPrompt = 
@@ -444,6 +361,50 @@ Output the COMPLETE YAML profile matching the schema, with every field populated
 // Legacy alias
 const defaultChatUpdatePrompt = defaultChatInferPrompt;
 
+// 7. User 人设动态演进 Prompt (v3.5.0)
+const defaultEvolutionPrompt =
+`[Task: Dynamic Evolution & Compression of User Profile]
+[Target Entity: "{{user}}"]
+
+<current_persona>
+{{currentPersona}}
+</current_persona>
+
+<database_summary_table>
+{{summaryTable}}
+</database_summary_table>
+
+<recent_story_segment>
+{{recentStory}}
+</recent_story_segment>
+
+<character_reference>
+{{charInfo}}
+</character_reference>
+
+[Evolution Rules]:
+1. LOGICAL INERTIA (变化惯性):
+   - Core personality, fundamental values, and bottom lines have HIGH inertia: do NOT flip, exaggerate, or rewrite them over brief banter, single-scene mood swings, or minor jokes. Shift them ONLY when major plot turning points, trauma, betrayal, deep bonding, or repeated consistent behavior logically justify it.
+   - Surface / state fields (appearance such as haircut, scars, injuries, clothing changes; current situation; interpersonal relationships; newly formed habits, quirks, or short-term goals) have LOW inertia: update them promptly whenever canonically established in the story or summary table.
+2. NO-CHANGE SKIP (无实质变化跳过):
+   - First evaluate whether the recent story segment + summary table introduced ANY meaningful change to "{{user}}"'s personality, appearance, situation, relationships, or backstory.
+   - If the recent rounds are purely routine interaction with NO substantive character development or state change, output ONLY a single line:
+     [NO_CHANGE]
+     Do NOT force artificial edits just to produce a diff.
+3. SUBTLE NATURAL CONTRAST (自然留痕，拒绝八股文):
+   - ONLY for fields that genuinely changed in this update, naturally weave in 1 brief phrase noting the before-and-after transition (e.g., "原本留着长发，经历那场变故后剪成了利落短发", "过去习惯把情绪咽下去，如今在亲近的人面前会直接摆脸色").
+   - Keep untouched fields clean and verbatim. NEVER force a repetitive "以前……现在……" formula across the entire profile.
+4. COLD-HOT COMPRESSION & LENGTH BUDGET (防上下文爆炸，上限 {{maxChars}} 字):
+   - Keep the ENTIRE updated YAML strictly under {{maxChars}} Chinese characters (prefer concise, high-density phrasing).
+   - For backstory / experience sections: retain concrete detail for recent or character-defining milestones, while compressing, merging, or trimming older resolved trivia that no longer affects the character's present self.
+5. STRUCTURE & COMPLETENESS:
+   - Preserve the existing YAML key hierarchy of <current_persona>. Never leave leaf fields blank (apply lifecycle/timeline placeholders with contextual reason only for future stages not yet reached).
+   - Output STRICTLY the updated YAML data (or [NO_CHANGE]). No explanations, no CoT, no scene descriptions, no "Little Theater".
+
+[Action]:
+Analyze the evidence logically. Output either [NO_CHANGE] or the COMPLETE evolved YAML profile (strictly <= {{maxChars}} chars).`;
+
+
 
 const fallbackSystemPrompt =
 `[TASK: DATABASE_RECOVERY_OPERATION]
@@ -497,6 +458,7 @@ let promptsCache = {
     npcGen: defaultNpcGenPrompt, 
     chatInfer: defaultChatInferPrompt,
     npcChatInfer: defaultNpcChatInferPrompt,
+    personaEvolution: defaultEvolutionPrompt,
     initial: fallbackSystemPrompt 
 };
 let availableWorldBooks = [];
@@ -999,6 +961,473 @@ function getPresetHintText(val) {
     return `将强制使用指定预设 "${val}" 的 System Prompt 进行生成。`;
 }
 
+
+// ============================================================================
+// [v3.5.0] 动态人设演进系统 (User Persona Evolution Engine)
+// ============================================================================
+const DEFAULT_EVOLUTION_CONFIG = {
+    autoEnabled: false,
+    intervalRounds: 15,
+    maxChars: 5000,
+    onlyPluginManaged: true,
+    includeSummaryTable: true,
+    includeMainCharTable: false
+};
+
+let evolutionState = {
+    config: { ...DEFAULT_EVOLUTION_CONFIG },
+    trackedPersonas: [],
+    chats: {}
+};
+let isEvolutionRunning = false;
+
+function loadEvolutionState() {
+    try {
+        const raw = JSON.parse(localStorage.getItem(STORAGE_KEY_EVOLUTION));
+        if (raw && typeof raw === 'object') {
+            evolutionState = {
+                config: { ...DEFAULT_EVOLUTION_CONFIG, ...(raw.config || {}) },
+                trackedPersonas: Array.isArray(raw.trackedPersonas) ? raw.trackedPersonas : [],
+                chats: (raw.chats && typeof raw.chats === 'object') ? raw.chats : {}
+            };
+            return;
+        }
+    } catch {}
+    evolutionState = {
+        config: { ...DEFAULT_EVOLUTION_CONFIG },
+        trackedPersonas: [],
+        chats: {}
+    };
+}
+
+function saveEvolutionState() {
+    safeLocalStorageSet(STORAGE_KEY_EVOLUTION, JSON.stringify(evolutionState));
+}
+
+function getCurrentPersonaNameSafe() {
+    const context = getContext();
+    const fromDom = $('.persona_name').first().text().trim() || $('h5#your_name').text().trim();
+    if (fromDom) return fromDom;
+    if (context && context.powerUserSettings && context.powerUserSettings.persona_selected) {
+        return context.powerUserSettings.persona_selected;
+    }
+    return "User";
+}
+
+function markPersonaTracked(name) {
+    if (!name) return;
+    loadEvolutionState();
+    if (!evolutionState.trackedPersonas.includes(name)) {
+        evolutionState.trackedPersonas.push(name);
+        saveEvolutionState();
+    }
+}
+
+function isPersonaTracked(name) {
+    if (!name) return false;
+    return Array.isArray(evolutionState.trackedPersonas) && evolutionState.trackedPersonas.includes(name);
+}
+
+function getEvolutionChatKey() {
+    const context = getContext();
+    const charId = context?.characterId ?? 'no_char';
+    const chatId = context?.chatId || (typeof SillyTavern !== 'undefined' && SillyTavern.getCurrentChatId ? SillyTavern.getCurrentChatId() : '') || 'default_chat';
+    return `${charId}::${chatId}`;
+}
+
+function getChatEvoProgress(chatKey = null) {
+    const key = chatKey || getEvolutionChatKey();
+    if (!evolutionState.chats[key]) {
+        evolutionState.chats[key] = {
+            lastEvolvedFloor: -1,
+            roundsSinceLast: 0,
+            lastMessageIdSeen: -1,
+            lastEvolvedAt: '',
+            pending: null
+        };
+    }
+    return evolutionState.chats[key];
+}
+
+function getEffectiveApiConfig() {
+    const savedState = loadState();
+    const localConfig = savedState.localConfig || {};
+    const merged = { ...defaultSettings, ...extension_settings[extensionName], ...localConfig };
+    if ($('#pw-api-source').length) {
+        merged.apiSource = $('#pw-api-source').val();
+        merged.indepApiUrl = $('#pw-api-url').val();
+        merged.indepApiKey = $('#pw-api-key').val();
+        merged.indepApiModel = $('#pw-api-model-select').val() || merged.indepApiModel;
+        const t = parseInt($('#pw-indep-timeout').val(), 10);
+        if (t > 0) merged.indepTimeout = Math.min(1800, Math.max(30, t));
+        if ($('#pw-indep-stream').length) merged.indepStream = $('#pw-indep-stream').prop('checked');
+    }
+    return merged;
+}
+
+function getLatestChatFloorIndex() {
+    if (window.TavernHelper && typeof window.TavernHelper.getChatMessages === 'function') {
+        try {
+            const latest = window.TavernHelper.getChatMessages('-1-{{lastMessageId}}');
+            if (Array.isArray(latest) && latest.length > 0 && latest[latest.length - 1].message_id !== undefined) {
+                return Number(latest[latest.length - 1].message_id);
+            }
+        } catch {}
+    }
+    const ctx = getContext();
+    if (ctx && Array.isArray(ctx.chat) && ctx.chat.length > 0) {
+        return ctx.chat.length - 1;
+    }
+    return -1;
+}
+
+function formatAcuTableObject(name, tableObj) {
+    if (!tableObj) return '';
+    if (typeof tableObj === 'string') return `### ${name}\n${tableObj}`;
+    if (Array.isArray(tableObj.content)) {
+        const rows = tableObj.content
+            .filter(r => Array.isArray(r) && r.some(c => String(c ?? '').trim() !== ''))
+            .map(r => '| ' + r.map(c => String(c ?? '').replace(/\n/g, ' ').trim()).join(' | ') + ' |');
+        if (rows.length > 0) return `### ${tableObj.name || name}\n${rows.join('\n')}`;
+    }
+    if (Array.isArray(tableObj)) {
+        const rows = tableObj
+            .map(r => Array.isArray(r) ? '| ' + r.map(c => String(c ?? '').trim()).join(' | ') + ' |' : JSON.stringify(r));
+        if (rows.length > 0) return `### ${name}\n${rows.join('\n')}`;
+    }
+    return '';
+}
+
+async function fetchAcuSummaryTables(opts = {}) {
+    const includeSummary = opts.includeSummaryTable ?? evolutionState.config.includeSummaryTable ?? true;
+    const includeMainChar = opts.includeMainCharTable ?? evolutionState.config.includeMainCharTable ?? false;
+    if (!includeSummary && !includeMainChar) {
+        return { text: '', source: '未启用', charCount: 0, tableNames: [] };
+    }
+
+    const summaryRegex = /(纪要|总结|大纲|剧情|事件|summary|timeline|outline)/i;
+    const mainCharRegex = /(主角信息|玩家信息|主角状态|主角表|user\s*info|protagonist)/i;
+    const matchesTarget = (label) => {
+        const s = String(label || '');
+        if (includeSummary && summaryRegex.test(s)) return true;
+        if (includeMainChar && mainCharRegex.test(s)) return true;
+        return false;
+    };
+
+    try {
+        const win = window.parent || window;
+        const api = window.AutoCardUpdaterAPI || win.AutoCardUpdaterAPI;
+        if (api) {
+            let rawData = null;
+            if (typeof api.exportTableAsJson === 'function') {
+                const res = await api.exportTableAsJson();
+                rawData = typeof res === 'string' ? JSON.parse(res) : res;
+            } else if (typeof api.getTableData === 'function') {
+                rawData = await api.getTableData();
+            } else if (typeof api.getAllTables === 'function') {
+                rawData = await api.getAllTables();
+            }
+
+            if (rawData && typeof rawData === 'object') {
+                const parts = [];
+                const names = [];
+                const entries = Array.isArray(rawData)
+                    ? rawData.map((t, idx) => [t?.name || `Table_${idx}`, t])
+                    : Object.entries(rawData);
+
+                for (const [key, val] of entries) {
+                    const label = (val && typeof val === 'object' && val.name) ? val.name : key;
+                    if (matchesTarget(label) || matchesTarget(key)) {
+                        const formatted = formatAcuTableObject(label, val);
+                        if (formatted && formatted.trim().length > 10) {
+                            parts.push(formatted);
+                            names.push(label);
+                        }
+                    }
+                }
+                if (parts.length > 0) {
+                    const text = parts.join('\n\n');
+                    return { text, source: 'ACU数据库接口', charCount: text.length, tableNames: names };
+                }
+            }
+        }
+    } catch (e) {
+        console.warn('[PW-Evo] ACU API read fallback to World Info:', e);
+    }
+
+    try {
+        const boundBooks = await getContextWorldBooks();
+        const allBooks = [...new Set([...boundBooks, ...(window.pwExtraBooks || [])])];
+        const parts = [];
+        const names = [];
+        for (const bookName of allBooks) {
+            const entries = await getWorldBookEntries(bookName);
+            for (const entry of entries) {
+                if (!entry.enabled || !entry.content || !entry.content.trim()) continue;
+                const label = entry.displayName || '';
+                if (matchesTarget(label) || (/acu/i.test(label) && matchesTarget(entry.content.slice(0, 120)))) {
+                    parts.push(`### [${bookName}] ${label}\n${entry.content.trim()}`);
+                    names.push(label);
+                }
+            }
+        }
+        if (parts.length > 0) {
+            const text = parts.join('\n\n');
+            return { text, source: '绑定世界书', charCount: text.length, tableNames: names };
+        }
+    } catch (e) {
+        console.warn('[PW-Evo] World Info summary scan failed:', e);
+    }
+
+    return { text: '', source: '未检测到纪要表', charCount: 0, tableNames: [] };
+}
+
+async function fetchIncrementalChatForEvolution(lastEvolvedFloor = -1) {
+    const chatConf = uiStateCache.chatHistory || {};
+    const excludeTags = chatConf.excludeTags || [];
+    const includeTags = chatConf.includeTags || [];
+    const latestFloor = getLatestChatFloorIndex();
+
+    if (latestFloor < 0) {
+        return { text: '', fromFloor: -1, toFloor: -1, count: 0, tokenEstimate: 0 };
+    }
+
+    let fromFloor = lastEvolvedFloor >= 0
+        ? lastEvolvedFloor + 1
+        : Math.max(0, latestFloor - Math.max((evolutionState.config.intervalRounds || 15) * 2, 20) + 1);
+
+    if (fromFloor > latestFloor) {
+        return { text: '', fromFloor: latestFloor, toFloor: latestFloor, count: 0, tokenEstimate: 0 };
+    }
+
+    let rawMessages = [];
+    if (window.TavernHelper && typeof window.TavernHelper.getChatMessages === 'function') {
+        try {
+            rawMessages = window.TavernHelper.getChatMessages(`${fromFloor}-${latestFloor}`) || [];
+        } catch (e) {
+            console.warn('[PW-Evo] TavernHelper.getChatMessages failed, falling back to context.chat', e);
+        }
+    }
+
+    if (!Array.isArray(rawMessages) || rawMessages.length === 0) {
+        const ctx = getContext();
+        if (ctx && Array.isArray(ctx.chat)) {
+            rawMessages = ctx.chat.slice(fromFloor, latestFloor + 1).map((m, i) => ({
+                message_id: fromFloor + i,
+                is_user: !!m.is_user,
+                name: m.name,
+                message: m.mes || ''
+            }));
+        }
+    }
+
+    const processed = rawMessages.map(msg => {
+        const role = msg.is_user ? 'User' : (msg.name || 'Char');
+        const floorId = msg.message_id ?? '?';
+        let content = msg.message || '';
+        if (msg.is_user) {
+            content = content.replace(/<!--[\s\S]*?-->/g, '').replace(/<[^>]*>/g, '');
+        } else {
+            content = applyTagFilters(content, includeTags, excludeTags);
+        }
+        return { role, floorId, content: content.trim() };
+    }).filter(m => m.content.length > 0);
+
+    const text = processed.map(m => `[#${m.floorId}] ${m.role}: ${m.content}`).join('\n\n');
+    return {
+        text,
+        fromFloor,
+        toFloor: latestFloor,
+        count: processed.length,
+        tokenEstimate: estimateTokens(text)
+    };
+}
+
+function updateEvolutionBadges() {
+    loadEvolutionState();
+    const prog = getChatEvoProgress();
+    const hasPending = !!(prog && prog.pending && prog.pending.newText);
+    const $wand = $(`#${BUTTON_ID}`);
+    if ($wand.length) {
+        $wand.toggleClass('pw-has-pending', hasPending);
+    }
+    const $tabDot = $('#pw-evo-tab-dot');
+    if ($tabDot.length) {
+        $tabDot.toggle(hasPending);
+    }
+}
+
+async function renderEvolutionPanel() {
+    loadEvolutionState();
+    const cfg = evolutionState.config;
+    const prog = getChatEvoProgress();
+    const personaName = getCurrentPersonaNameSafe();
+    const currentPersonaText = getActivePersonaDescription();
+    const tracked = isPersonaTracked(personaName);
+    const latestFloor = getLatestChatFloorIndex();
+
+    $('#pw-evo-auto-toggle').prop('checked', !!cfg.autoEnabled);
+    $('#pw-evo-interval').val(cfg.intervalRounds || 15);
+    $('#pw-evo-maxchars').val(cfg.maxChars || 5000);
+    $('#pw-evo-only-managed').prop('checked', cfg.onlyPluginManaged !== false);
+    $('#pw-evo-inc-summary').prop('checked', cfg.includeSummaryTable !== false);
+    $('#pw-evo-inc-mainchar').prop('checked', !!cfg.includeMainCharTable);
+
+    const trackBadge = tracked
+        ? `<span style="color:#5cb85c; font-weight:bold;">已受管</span>`
+        : `<span style="color:#d68b1c;">未追踪</span> <button class="pw-mini-btn" id="pw-evo-track-now" style="display:inline-flex; padding:1px 6px; margin-left:4px; font-size:0.85em;">开始追踪</button>`;
+    $('#pw-evo-persona-status').html(`当前 User 人设：<b>${_esc(personaName)}</b>（${currentPersonaText.length} 字） · ${trackBadge}`);
+
+    const lastFloorLabel = prog.lastEvolvedFloor >= 0 ? `#${prog.lastEvolvedFloor}` : '尚未演进';
+    const curFloorLabel = latestFloor >= 0 ? `#${latestFloor}` : '无消息';
+    $('#pw-evo-progress-status').html(
+        `上次演进楼层：<b>${lastFloorLabel}</b> ｜ 当前最新楼层：<b>${curFloorLabel}</b> ｜ 距上次已过 <b>${prog.roundsSinceLast || 0}</b> / ${cfg.intervalRounds || 15} 轮` +
+        (prog.lastEvolvedAt ? ` ｜ 上次应用：${prog.lastEvolvedAt}` : '')
+    );
+
+    const $pendingBox = $('#pw-evo-pending-box');
+    if (prog.pending && prog.pending.newText) {
+        $pendingBox.show();
+        $('#pw-evo-pending-meta').text(
+            `覆盖楼层 #${prog.pending.fromFloor} → #${prog.pending.toFloor} ｜ 生成于 ${prog.pending.createdAt} ｜ 新版约 ${prog.pending.newText.length} 字`
+        );
+    } else {
+        $pendingBox.hide();
+    }
+
+    const $acuStatus = $('#pw-evo-acu-status');
+    if ($acuStatus.length) {
+        $acuStatus.html('<i class="fas fa-spinner fa-spin"></i> 正在检测数据库纪要表...');
+        const acu = await fetchAcuSummaryTables();
+        if (acu.charCount > 0) {
+            $acuStatus.html(`<span style="color:#5cb85c;"><i class="fa-solid fa-check-circle"></i> 已捕获（${_esc(acu.source)}：${_esc(acu.tableNames.join('、'))}，约 ${acu.charCount} 字）</span>`);
+            $('#pw-evo-acu-preview').text(acu.text);
+        } else {
+            $acuStatus.html(`<span style="opacity:0.7;"><i class="fa-solid fa-circle-info"></i> ${_esc(acu.source)}（将仅依据增量正文推演）</span>`);
+            $('#pw-evo-acu-preview').text('未检测到数据库纪要表或世界书总结条目。');
+        }
+    }
+    updateEvolutionBadges();
+}
+
+async function executePersonaEvolution({ isAuto = false, isReroll = false } = {}) {
+    if (isEvolutionRunning || isProcessing) {
+        if (!isAuto) toastr.warning("已有生成任务正在进行，请稍候...");
+        return null;
+    }
+    loadData();
+    loadEvolutionState();
+
+    const personaName = getCurrentPersonaNameSafe();
+    const currentPersona = getActivePersonaDescription();
+    if (!currentPersona || !currentPersona.trim()) {
+        if (!isAuto) toastr.warning("当前 User 人设为空，请先生成或填写初始人设后再演进。");
+        return null;
+    }
+
+    const chatKey = getEvolutionChatKey();
+    const prog = getChatEvoProgress(chatKey);
+    const baseFromFloor = (isReroll && prog.pending) ? (prog.pending.fromFloor - 1) : prog.lastEvolvedFloor;
+
+    const story = await fetchIncrementalChatForEvolution(baseFromFloor);
+    const acu = await fetchAcuSummaryTables();
+
+    if (!story.text && !acu.text) {
+        if (!isAuto) toastr.info("没有检测到新的正文或纪要表内容可供推演。");
+        return null;
+    }
+
+    isEvolutionRunning = true;
+    const apiCfg = getEffectiveApiConfig();
+
+    try {
+        const resultText = await runGeneration({
+            mode: 'evolution',
+            currentText: currentPersona,
+            summaryTable: acu.text,
+            recentStory: story.text,
+            maxChars: evolutionState.config.maxChars || 5000,
+            wiText: '',
+            greetingsText: ''
+        }, apiCfg, false);
+
+        const trimmed = (resultText || '').trim();
+        if (/^\[NO_CHANGE\]/i.test(trimmed)) {
+            prog.lastEvolvedFloor = story.toFloor;
+            prog.roundsSinceLast = 0;
+            saveEvolutionState();
+            if ($('#pw-view-evolution').length) renderEvolutionPanel();
+            if (isAuto) {
+                console.log('[PW-Evo] Auto check: [NO_CHANGE], skipped.');
+            } else {
+                toastr.info("推演完成：近期剧情未引发实质性的性格、外貌或经历变化，已自动跳过并更新楼层进度。");
+            }
+            return { noChange: true };
+        }
+
+        const pendingObj = {
+            oldText: currentPersona,
+            newText: trimmed,
+            fromFloor: story.fromFloor,
+            toFloor: story.toFloor,
+            createdAt: new Date().toLocaleTimeString(),
+            personaName: personaName
+        };
+
+        prog.pending = pendingObj;
+        prog.roundsSinceLast = 0;
+        saveEvolutionState();
+        updateEvolutionBadges();
+        if ($('#pw-view-evolution').length) renderEvolutionPanel();
+
+        if (isAuto) {
+            toastr.success("✨ User人设动态演进已完成，点击魔棒 →「演进」审核确认！", "Persona Weaver", { timeOut: 6000 });
+        }
+        return pendingObj;
+    } finally {
+        isEvolutionRunning = false;
+    }
+}
+
+async function handleEvolutionMessageReceived() {
+    try {
+        loadEvolutionState();
+        const cfg = evolutionState.config;
+        if (!cfg.autoEnabled) return;
+
+        const latestFloor = getLatestChatFloorIndex();
+        if (latestFloor < 0) return;
+
+        const chatKey = getEvolutionChatKey();
+        const prog = getChatEvoProgress(chatKey);
+
+        if (latestFloor <= prog.lastMessageIdSeen) return;
+        prog.lastMessageIdSeen = latestFloor;
+
+        const personaName = getCurrentPersonaNameSafe();
+        if (cfg.onlyPluginManaged && !isPersonaTracked(personaName)) {
+            saveEvolutionState();
+            return;
+        }
+
+        prog.roundsSinceLast = (prog.roundsSinceLast || 0) + 1;
+        saveEvolutionState();
+
+        const interval = Math.max(1, parseInt(cfg.intervalRounds, 10) || 15);
+        if (prog.roundsSinceLast >= interval && !isEvolutionRunning && !isProcessing) {
+            const apiCfg = getEffectiveApiConfig();
+            const delayMs = apiCfg.apiSource === 'main' ? 2500 : 600;
+            setTimeout(() => {
+                executePersonaEvolution({ isAuto: true }).catch(err => {
+                    console.error('[PW-Evo] Auto evolution error:', err);
+                });
+            }, delayMs);
+        }
+    } catch (e) {
+        console.warn('[PW-Evo] MESSAGE_RECEIVED handler error:', e);
+    }
+}
+
 // ============================================================================
 // [核心] 生成逻辑
 // ============================================================================
@@ -1008,8 +1437,7 @@ async function runGeneration(data, apiConfig, isTemplateMode = false) {
         const cData = window.TavernHelper.getCharData('current');
         if (cData) charName = cData.name;
     }
-    const currentName = $('.persona_name').first().text().trim() || 
-                        $('h5#your_name').text().trim() || "User";
+    const currentName = getCurrentPersonaNameSafe();
 
     if (!promptsCache || !promptsCache.personaGen) loadData(); 
 
@@ -1063,7 +1491,26 @@ async function runGeneration(data, apiConfig, isTemplateMode = false) {
     let userMessageContent = "";
     let prefillContent = "```yaml\n基本信息:"; 
 
-    if (isTemplateMode) {
+    if (data.mode === 'evolution') {
+        const baseEvoPrompt = promptsCache.personaEvolution || defaultEvolutionPrompt;
+        const wrappedCurPersona = wrapAsXiTaReference(currentText, `Current User Profile: ${currentName}`);
+        const wrappedSummary = data.summaryTable
+            ? wrapAsXiTaReference(data.summaryTable, 'Database Summary Table (ACU)')
+            : '(No database summary table available)';
+        const wrappedRecentStory = data.recentStory
+            ? wrapAsXiTaReference(data.recentStory, 'Incremental Story Segment')
+            : '(No new story messages)';
+
+        userMessageContent = baseEvoPrompt
+            .replace(/{{user}}/g, currentName)
+            .replace(/{{char}}/g, charName)
+            .replace(/{{charInfo}}/g, wrappedCharInfo)
+            .replace(/{{currentPersona}}/g, wrappedCurPersona)
+            .replace(/{{summaryTable}}/g, wrappedSummary)
+            .replace(/{{recentStory}}/g, wrappedRecentStory)
+            .replace(/{{maxChars}}/g, String(data.maxChars || 5000));
+        prefillContent = "";
+    } else if (isTemplateMode) {
         const isRefine = data.mode === 'refine';
 
         let storedPrompt = isNpcMode
@@ -1491,6 +1938,7 @@ function loadData() {
             npcGen: migrateGenPrompt(p && p.npcGen, defaultNpcGenPrompt, '[Task: Generate NPC Profile(s)]'),
             chatInfer: migrateChatInferPrompt(p && p.chatInfer, defaultChatInferPrompt),
             npcChatInfer: migrateChatInferPrompt(p && p.npcChatInfer, defaultNpcChatInferPrompt),
+            personaEvolution: (p && p.personaEvolution && p.personaEvolution.includes('{{currentPersona}}')) ? p.personaEvolution : defaultEvolutionPrompt,
             initial: (p && p.initial) ? p.initial : fallbackSystemPrompt
         };
     } catch { 
@@ -1499,6 +1947,7 @@ function loadData() {
             templateRefine: defaultTemplateRefinePrompt, npcTemplateRefine: defaultNpcTemplateRefinePrompt,
             personaGen: defaultPersonaGenPrompt, npcGen: defaultNpcGenPrompt, 
             chatInfer: defaultChatInferPrompt, npcChatInfer: defaultNpcChatInferPrompt,
+            personaEvolution: defaultEvolutionPrompt,
             initial: fallbackSystemPrompt 
         }; 
     }
@@ -1527,17 +1976,13 @@ function loadData() {
             const oldT = localStorage.getItem(STORAGE_KEY_TEMPLATE);
             if(oldT && oldT.length > 50) userContext.template = oldT;
         }
-        if (userContext.template && userContext.template.trim() === LEGACY_USER_TEMPLATE_V347.trim()) {
-            userContext.template = defaultYamlTemplate;
-        }
+
     } catch { userContext = { template: defaultYamlTemplate, request: "", result: "", hasResult: false }; }
 
     try {
         const n = JSON.parse(localStorage.getItem(STORAGE_KEY_DATA_NPC));
         npcContext = n || { template: defaultNpcTemplate, request: "", result: "", hasResult: false };
-        if (npcContext.template && npcContext.template.trim() === LEGACY_NPC_TEMPLATE_V347.trim()) {
-            npcContext.template = defaultNpcTemplate;
-        }
+
     } catch { npcContext = { template: defaultNpcTemplate, request: "", result: "", hasResult: false }; }
 }
 
@@ -1852,6 +2297,7 @@ async function forceSavePersona(name, description) {
     const $h5Name = $('h5#your_name');
     if ($h5Name.length) $h5Name.text(name);
     await saveSettingsDebounced();
+    markPersonaTracked(name);
     return true;
 }
 
@@ -2191,6 +2637,7 @@ async function openCreatorPopup() {
             <div class="pw-tab" data-tab="api">API</div>
             <div class="pw-tab" data-tab="system">系统</div>
             <div class="pw-tab" data-tab="history">记录</div>
+            <div class="pw-tab" data-tab="evolution">演进<span id="pw-evo-tab-dot" class="pw-tab-dot" style="display:none;"></span></div>
         </div>
     </div>
 
@@ -2587,6 +3034,7 @@ async function openCreatorPopup() {
                             <option value="npcTemplateGen">NPC模版生成/润色</option>
                             <option value="chatInfer">User聊天推断/更新</option>
                             <option value="npcChatInfer">NPC聊天推断/更新</option>
+                            <option value="personaEvolution">User人设动态演进</option>
                         </select>
                     </div>
                     <div class="pw-var-btns">
@@ -2670,6 +3118,87 @@ async function openCreatorPopup() {
             <button id="pw-history-clear-all" class="pw-btn" style="margin-top:15px;">清空所有记录</button>
         </div>
     </div>
+
+    <!-- Evolution View (v3.5.0) -->
+    <div id="pw-view-evolution" class="pw-view">
+        <div class="pw-scroll-area">
+            <div id="pw-evo-pending-box" class="pw-card-section pw-evo-pending-card" style="display:none;">
+                <div style="display:flex; align-items:center; justify-content:space-between; gap:8px;">
+                    <span style="font-weight:bold; color:#e67e22;"><i class="fa-solid fa-bell"></i> 有新的 User 人设演进待审核</span>
+                </div>
+                <div id="pw-evo-pending-meta" style="font-size:0.82em; opacity:0.85;"></div>
+                <div style="display:flex; gap:8px; margin-top:4px;">
+                    <button id="pw-evo-review-btn" class="pw-btn gen" style="margin-top:0; flex:2; padding:8px 12px;"><i class="fa-solid fa-code-compare"></i> 对比审核 (Diff)</button>
+                    <button id="pw-evo-discard-btn" class="pw-btn danger" style="flex:1; padding:8px 10px;"><i class="fa-solid fa-xmark"></i> 忽略</button>
+                </div>
+            </div>
+
+            <div class="pw-card-section">
+                <div class="pw-row" style="margin-bottom:2px;">
+                    <label class="pw-section-label"><i class="fa-solid fa-seedling"></i> 动态演进状态（仅针对 User 人设）</label>
+                </div>
+                <div id="pw-evo-persona-status" style="font-size:0.88em; line-height:1.5;"></div>
+                <div id="pw-evo-progress-status" style="font-size:0.82em; opacity:0.8; line-height:1.5;"></div>
+                <div style="display:flex; gap:8px; margin-top:6px;">
+                    <button id="pw-evo-run-now" class="pw-btn gen" style="margin-top:0; flex:2;"><i class="fa-solid fa-wand-magic-sparkles"></i> 立即推演更新</button>
+                    <button id="pw-evo-reset-floor" class="pw-btn" style="flex:1;" title="将上次演进楼层对齐到当前最新楼层并清零轮次计数"><i class="fa-solid fa-flag-checkered"></i> 重置进度</button>
+                </div>
+            </div>
+
+            <div class="pw-card-section">
+                <div class="pw-row" style="margin-bottom:2px;">
+                    <label class="pw-section-label"><i class="fa-solid fa-database"></i> 数据库纪要表联动 (ACU)</label>
+                    <button id="pw-evo-refresh-acu" class="pw-mini-btn" style="padding:2px 8px; font-size:0.8em;"><i class="fa-solid fa-rotate"></i> 刷新检测</button>
+                </div>
+                <div id="pw-evo-acu-status" style="font-size:0.82em;"></div>
+                <div class="pw-row" style="gap:12px; justify-content:flex-start; font-size:0.88em;">
+                    <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
+                        <input type="checkbox" id="pw-evo-inc-summary" checked> 读取纪要/总结表
+                    </label>
+                    <label style="display:inline-flex; align-items:center; gap:5px; cursor:pointer;">
+                        <input type="checkbox" id="pw-evo-inc-mainchar"> 附带主角信息表
+                    </label>
+                    <button id="pw-evo-toggle-acu-preview" class="pw-mini-btn" style="margin-left:auto; padding:2px 8px; font-size:0.8em;">预览纪要</button>
+                </div>
+                <pre id="pw-evo-acu-preview" style="display:none; max-height:220px; overflow-y:auto; padding:8px; background:var(--pw-paper-bg); border:1px solid var(--pw-border); border-radius:6px; font-size:0.78em; white-space:pre-wrap; margin:0; text-align:left;"></pre>
+            </div>
+
+            <div class="pw-card-section">
+                <div class="pw-row" style="margin-bottom:2px;">
+                    <label class="pw-section-label"><i class="fa-solid fa-sliders"></i> 演进规则与自动触发</label>
+                </div>
+                <div class="pw-row">
+                    <label>自动后台推演</label>
+                    <div style="flex:1; display:flex; align-items:center;">
+                        <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                            <input type="checkbox" id="pw-evo-auto-toggle">
+                            <span style="opacity:0.85;">启用（跑完亮红点，经 Diff 确认后才覆盖）</span>
+                        </label>
+                    </div>
+                </div>
+                <div class="pw-row">
+                    <label>自动触发间隔 (轮)</label>
+                    <input type="number" id="pw-evo-interval" class="pw-input" min="1" max="200" step="1" value="15" style="flex:1;">
+                </div>
+                <div class="pw-row">
+                    <label>人设总字数上限</label>
+                    <input type="number" id="pw-evo-maxchars" class="pw-input" min="500" max="20000" step="100" value="5000" style="flex:1;">
+                </div>
+                <div class="pw-row">
+                    <label>安全范围限制</label>
+                    <div style="flex:1; display:flex; align-items:center;">
+                        <label style="display:inline-flex; align-items:center; gap:6px; cursor:pointer;">
+                            <input type="checkbox" id="pw-evo-only-managed" checked>
+                            <span style="opacity:0.85;">仅自动演进本插件生成/追踪的 User 人设</span>
+                        </label>
+                    </div>
+                </div>
+                <div style="font-size:0.78em; opacity:0.68; line-height:1.5; margin-top:2px;">
+                    共用「API」页配置与 Gemini 防 400 / 防路由设置；若近期仅为平淡日常无实质成长，模型将自动跳过。每次确认覆盖前都会自动在「记录」中备份旧版。
+                </div>
+            </div>
+        </div>
+    </div>
 </div>
 `;
 
@@ -2708,6 +3237,7 @@ async function openCreatorPopup() {
     autoBindGreetings(); 
     renderThemeOptions(); 
     renderApiProfiles();
+    updateEvolutionBadges();
     
 const savedTheme = uiStateCache.theme || 'style.css';
     if (savedTheme === 'style.css' || savedTheme === 'Cozy_Fox.css') {
@@ -2864,8 +3394,17 @@ function bindEvents() {
 
     const context = getContext();
     if (context && context.eventSource) {
-        context.eventSource.on(context.eventTypes.APP_READY, addPersonaButton);
-        context.eventSource.on(context.eventTypes.MOVABLE_PANELS_RESET, addPersonaButton);
+        context.eventSource.on(context.eventTypes.APP_READY, () => { addPersonaButton(); updateEvolutionBadges(); });
+        context.eventSource.on(context.eventTypes.MOVABLE_PANELS_RESET, () => { addPersonaButton(); updateEvolutionBadges(); });
+        if (context.eventTypes.MESSAGE_RECEIVED) {
+            context.eventSource.on(context.eventTypes.MESSAGE_RECEIVED, handleEvolutionMessageReceived);
+        }
+        if (context.eventTypes.CHAT_CHANGED) {
+            context.eventSource.on(context.eventTypes.CHAT_CHANGED, () => {
+                updateEvolutionBadges();
+                if ($('#pw-view-evolution').is(':visible')) renderEvolutionPanel();
+            });
+        }
     }
     window.openPersonaWeaver = openCreatorPopup;
 // --- [新增] API 预设表单管理事件 ---
@@ -3274,6 +3813,9 @@ function bindEvents() {
         if ($(this).data('tab') === 'history') {
             historyPage = 1; // Reset to page 1
             renderHistoryList();
+        }
+        if ($(this).data('tab') === 'evolution') {
+            renderEvolutionPanel();
         }
     });
 
@@ -3750,6 +4292,28 @@ function bindEvents() {
     // ================== 2. 重 Roll 按钮逻辑 (Diff界面内) ==================
     $(document).on('click.pw', '#pw-diff-reroll', async function (e) {
         e.preventDefault();
+        const diffSource = $('#pw-diff-overlay').data('source');
+        if (diffSource === 'evolution') {
+            if (isEvolutionRunning || isProcessing) return;
+            const $btn = $(this);
+            const originalHtml = $btn.html();
+            $btn.html('<i class="fa-solid fa-spinner fa-spin"></i> 推演中...');
+            try {
+                const res = await executePersonaEvolution({ isAuto: false, isReroll: true });
+                if (res && res.newText) {
+                    renderDiffComparison(res.oldText, res.newText);
+                    toastr.success("已重新推演并更新对比！");
+                } else if (res && res.noChange) {
+                    $('#pw-diff-overlay').fadeOut();
+                }
+            } catch (err) {
+                console.error(err);
+                toastr.error("重新推演失败: " + err.message);
+            } finally {
+                $btn.html(originalHtml);
+            }
+            return;
+        }
         if (isProcessing) return;
         if (!lastRefineRequest) {
             toastr.warning("未找到上一次的润色要求");
@@ -3796,8 +4360,55 @@ function bindEvents() {
         }
     });
 
-    $(document).on('click.pw', '#pw-diff-confirm', function () {
+    $(document).on('click.pw', '#pw-diff-confirm', async function () {
         const finalContent = assembleDiffResult();
+        const diffSource = $('#pw-diff-overlay').data('source');
+        if (diffSource === 'evolution') {
+            loadEvolutionState();
+            const prog = getChatEvoProgress();
+            const pending = prog.pending;
+            const personaName = (pending && pending.personaName) || getCurrentPersonaNameSafe();
+            const oldBackup = (pending && pending.oldText) || getActivePersonaDescription();
+
+            if (oldBackup && oldBackup.trim()) {
+                const prevMode = uiStateCache.generationMode;
+                uiStateCache.generationMode = 'user';
+                saveHistory({
+                    request: `动态演进前自动备份 (覆盖至 #${pending ? pending.toFloor : '?'})`,
+                    timestamp: new Date().toLocaleString(),
+                    title: `演进前备份: ${personaName}`,
+                    data: {
+                        name: personaName,
+                        resultText: oldBackup,
+                        type: 'persona',
+                        genType: 'user_persona'
+                    }
+                });
+                uiStateCache.generationMode = prevMode;
+            }
+
+            await forceSavePersona(personaName, finalContent);
+            userContext.result = finalContent;
+            userContext.hasResult = true;
+            saveData();
+            if (uiStateCache.generationMode === 'user') {
+                $('#pw-result-text').val(finalContent).trigger('input');
+                $('#pw-result-area').show();
+            }
+
+            if (pending && pending.toFloor !== undefined) {
+                prog.lastEvolvedFloor = pending.toFloor;
+            }
+            prog.roundsSinceLast = 0;
+            prog.lastEvolvedAt = new Date().toLocaleString();
+            prog.pending = null;
+            saveEvolutionState();
+            updateEvolutionBadges();
+            $('#pw-diff-overlay').fadeOut();
+            renderEvolutionPanel();
+            toastr.success(`已备份旧版并覆盖当前 User 人设 "${personaName}"！`);
+            return;
+        }
         $('#pw-result-text').val(finalContent).trigger('input');
         $('#pw-diff-overlay').fadeOut();
         saveCurrentState();
@@ -4155,7 +4766,10 @@ function bindEvents() {
             templateRefine: defaultTemplateRefinePrompt,
             npcTemplateRefine: defaultNpcTemplateRefinePrompt,
             personaGen: defaultPersonaGenPrompt,
-            npcGen: defaultNpcGenPrompt
+            npcGen: defaultNpcGenPrompt,
+            chatInfer: defaultChatInferPrompt,
+            npcChatInfer: defaultNpcChatInferPrompt,
+            personaEvolution: defaultEvolutionPrompt
         };
         if (defaults[type]) {
             $('#pw-prompt-editor').val(defaults[type]);
@@ -4480,6 +5094,96 @@ function bindEvents() {
             $refineInput.attr('placeholder', '输入意见，或选中上方文字后点击浮窗快速修改...');
         }
     }
+
+
+    // === [v3.5.0] Evolution Panel UI Events ===
+    const saveEvoConfigFromUI = () => {
+        loadEvolutionState();
+        evolutionState.config.autoEnabled = $('#pw-evo-auto-toggle').prop('checked');
+        const iv = parseInt($('#pw-evo-interval').val(), 10);
+        evolutionState.config.intervalRounds = Math.min(200, Math.max(1, isNaN(iv) ? 15 : iv));
+        const mc = parseInt($('#pw-evo-maxchars').val(), 10);
+        evolutionState.config.maxChars = Math.min(20000, Math.max(500, isNaN(mc) ? 5000 : mc));
+        evolutionState.config.onlyPluginManaged = $('#pw-evo-only-managed').prop('checked');
+        evolutionState.config.includeSummaryTable = $('#pw-evo-inc-summary').prop('checked');
+        evolutionState.config.includeMainCharTable = $('#pw-evo-inc-mainchar').prop('checked');
+        saveEvolutionState();
+    };
+
+    $(document).on('change.pw', '#pw-evo-auto-toggle, #pw-evo-interval, #pw-evo-maxchars, #pw-evo-only-managed, #pw-evo-inc-summary, #pw-evo-inc-mainchar', function () {
+        saveEvoConfigFromUI();
+        renderEvolutionPanel();
+    });
+
+    $(document).on('click.pw', '#pw-evo-track-now', function () {
+        const name = getCurrentPersonaNameSafe();
+        markPersonaTracked(name);
+        toastr.success(`已将 "${name}" 加入动态演进追踪列表`);
+        renderEvolutionPanel();
+    });
+
+    $(document).on('click.pw', '#pw-evo-refresh-acu', function () {
+        renderEvolutionPanel();
+    });
+
+    $(document).on('click.pw', '#pw-evo-toggle-acu-preview', function () {
+        $('#pw-evo-acu-preview').slideToggle(150);
+    });
+
+    $(document).on('click.pw', '#pw-evo-reset-floor', function () {
+        loadEvolutionState();
+        const prog = getChatEvoProgress();
+        const latest = getLatestChatFloorIndex();
+        prog.lastEvolvedFloor = latest;
+        prog.lastMessageIdSeen = latest;
+        prog.roundsSinceLast = 0;
+        saveEvolutionState();
+        renderEvolutionPanel();
+        toastr.info(`已将演进进度对齐至当前最新楼层 (#${latest})`);
+    });
+
+    $(document).on('click.pw', '#pw-evo-run-now', async function (e) {
+        e.preventDefault();
+        if (isEvolutionRunning || isProcessing) return;
+        const $btn = $(this);
+        const origHtml = $btn.html();
+        $btn.prop('disabled', true).html('<i class="fas fa-spinner fa-spin"></i> 推演分析中...');
+        await forcePaint();
+        try {
+            const res = await executePersonaEvolution({ isAuto: false, isReroll: false });
+            if (res && res.newText) {
+                renderDiffComparison(res.oldText, res.newText);
+                $('#pw-diff-overlay').data('source', 'evolution').fadeIn();
+            }
+        } catch (err) {
+            console.error('[PW-Evo] Manual evolution failed:', err);
+            toastr.error('动态演进失败: ' + err.message);
+        } finally {
+            $btn.prop('disabled', false).html(origHtml);
+        }
+    });
+
+    $(document).on('click.pw', '#pw-evo-review-btn', function () {
+        loadEvolutionState();
+        const prog = getChatEvoProgress();
+        if (!prog.pending || !prog.pending.newText) {
+            toastr.warning("当前没有待审核的演进结果");
+            return;
+        }
+        renderDiffComparison(prog.pending.oldText, prog.pending.newText);
+        $('#pw-diff-overlay').data('source', 'evolution').fadeIn();
+    });
+
+    $(document).on('click.pw', '#pw-evo-discard-btn', function () {
+        if (!confirm("确定忽略此次待审核的演进结果？")) return;
+        loadEvolutionState();
+        const prog = getChatEvoProgress();
+        prog.pending = null;
+        saveEvolutionState();
+        updateEvolutionBadges();
+        renderEvolutionPanel();
+        toastr.info("已忽略此次演进更新");
+    });
 
     $(document).on('input.pw', '#pw-history-search', function() { historyPage = 1; renderHistoryList(); });
     $(document).on('click.pw', '#pw-history-search-clear', function () { $('#pw-history-search').val('').trigger('input'); });
@@ -5044,8 +5748,10 @@ function addPersonaButton() {
 }
 
 jQuery(async () => {
+    loadEvolutionState();
     addPersonaButton(); 
     bindEvents(); 
+    updateEvolutionBadges();
     loadThemeCSS('style.css'); // Default theme
-    console.log("[PW] Persona Weaver Loaded (v2.7.2 - Hotfix)");
+    console.log(`[PW] Persona Weaver Loaded (v${CURRENT_VERSION})`);
 });

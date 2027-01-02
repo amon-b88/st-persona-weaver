@@ -1068,3 +1068,35 @@
     .pw-avatar-add-btn { width: 28px; height: 28px; }
     .pw-context-row { padding: 6px 8px; font-size: 0.9em; }
 }
+
+
+/* =========================================
+   [v3.5.0] Evolution Notification Badges
+========================================= */
+#pw_persona_tool_btn { position: relative; }
+#pw_persona_tool_btn.pw-has-pending::after {
+    content: '';
+    position: absolute;
+    top: 3px;
+    right: 3px;
+    width: 8px;
+    height: 8px;
+    border-radius: 50%;
+    background: #ff4757;
+    box-shadow: 0 0 0 2px rgba(255, 71, 87, 0.35);
+    pointer-events: none;
+}
+.pw-tab { position: relative; }
+.pw-tab-dot {
+    display: inline-block;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    background: #ff4757;
+    margin-left: 3px;
+    vertical-align: super;
+}
+.pw-evo-pending-card {
+    border-color: #e67e22 !important;
+    background: rgba(230, 126, 34, 0.1) !important;
+}
